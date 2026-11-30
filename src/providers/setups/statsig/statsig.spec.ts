@@ -6,6 +6,7 @@ import StatsigProvider, {
   isStatsigEnabledInStaging,
   isStatsigEvent,
   resetStatsigForTests,
+  setStatsigPersonCodes,
 } from './statsig';
 
 const mockClient = {
@@ -30,6 +31,9 @@ const ALLOWLIST = [
 ];
 
 const setDefaultProps = (props: Record<string, unknown>) => localStorage.setItem('_bl_props', JSON.stringify(props));
+
+const PHONE_CODE = 'a'.repeat(64);
+const EMAIL_CODE = 'b'.repeat(64);
 
 describe('StatsigProvider', () => {
   beforeEach(() => {
@@ -416,6 +420,126 @@ describe('StatsigProvider', () => {
         { userID: '42', customIDs: { client_uuid: 'client-1' }, custom: { user_id: '42' } },
         { environment: { tier: 'production' } },
       );
+    });
+  });
+
+  describe('person codes', () => {
+    beforeEach(() => {
+      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      setDefaultProps({ client_uuid: 'client-1', user_id: '42' });
+    });
+
+    it('sends the ciphered phone and email in custom, next to the person', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE, email: EMAIL_CODE });
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42', telefone_cifrado: PHONE_CODE, email_cifrado: EMAIL_CODE },
+      });
+    });
+
+    it('sends only the code that was given', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42', telefone_cifrado: PHONE_CODE },
+      });
+    });
+
+    it('drops an open phone or email, which is not in the ciphered format', () => {
+      setStatsigPersonCodes({ phone: '22999990000', email: 'pessoa@exemplo.com' });
+      StatsigProvider.customEvent('pagblu_installments_selection_open', {});
+
+      expect(localStorage.getItem('_bl_statsig_person')).toBeNull();
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+    });
+
+    it('updates the user again when the codes change, and only then', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+      expect(mockClient.updateUserAsync).toHaveBeenCalledTimes(1);
+
+      setStatsigPersonCodes({ phone: PHONE_CODE, email: EMAIL_CODE });
+      expect(mockClient.updateUserAsync).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the codes out of the event metadata', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE, email: EMAIL_CODE });
+      StatsigProvider.customEvent('pagblu_installments_selection_open', { step: 'open' });
+
+      expect(mockClient.logEvent).toHaveBeenCalledWith(
+        'pagblu_installments_selection_open',
+        undefined,
+        { step: 'open' },
+      );
+    });
+
+    it('evaluates a gate with the codes of the person', async () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+
+      await expect(checkStatsigGate('gate_do_piloto')).resolves.toBe(true);
+      expect(mockClient.updateUserAsync).toHaveBeenCalledTimes(1);
+      expect(mockClient.checkGate).toHaveBeenCalledWith('gate_do_piloto');
+    });
+
+    it('forgets the codes when they come empty', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+      setStatsigPersonCodes({ phone: null, email: null });
+
+      expect(localStorage.getItem('_bl_statsig_person')).toBeNull();
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+    });
+
+    it('forgets the codes on reset', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+      StatsigProvider.reset?.();
+      StatsigProvider.customEvent('pagblu_installments_selection_open', {});
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+    });
+
+    it('starts the session replay with the stored codes after a reload', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+
+      configureStatsig('client-key', 'production', { events: ALLOWLIST, sessionReplay: true });
+
+      expect(StatsigClient).toHaveBeenLastCalledWith(
+        'client-key',
+        {
+          userID: 'client-1',
+          customIDs: { client_uuid: 'client-1' },
+          custom: { user_id: '42', telefone_cifrado: PHONE_CODE },
+        },
+        { environment: { tier: 'production' } },
+      );
+    });
+
+    it('never throws with a broken storage or without the client', () => {
+      localStorage.setItem('_bl_statsig_person', '{broken');
+      expect(() => StatsigProvider.customEvent('pagblu_installments_selection_open', {})).not.toThrow();
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+
+      resetStatsigForTests();
+      expect(() => setStatsigPersonCodes({ phone: PHONE_CODE })).not.toThrow();
     });
   });
 

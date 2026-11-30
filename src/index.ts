@@ -6,4 +6,7 @@ export {
   setDefaultProperties,
   resetMixpanel,
 } from './dispatchers';
-export { checkStatsigGate as checkGate } from './providers/setups/statsig/statsig';
+export {
+  checkStatsigGate as checkGate,
+  setStatsigPersonCodes,
+} from './providers/setups/statsig/statsig';
