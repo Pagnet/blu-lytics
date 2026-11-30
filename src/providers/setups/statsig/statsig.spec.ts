@@ -529,6 +529,81 @@ describe('StatsigProvider', () => {
       );
     });
 
+    it('ignores the codes of the previous person when the account changes in the same browser', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE, email: EMAIL_CODE });
+      setDefaultProps({ client_uuid: 'client-2', user_id: '77' });
+
+      StatsigProvider.customEvent('pagblu_installments_selection_open', {});
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-2',
+        customIDs: { client_uuid: 'client-2' },
+        custom: { user_id: '77' },
+      });
+    });
+
+    it('evaluates a gate without the codes of the previous person', async () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+      setDefaultProps({ client_uuid: 'client-1', user_id: '77' });
+
+      await checkStatsigGate('gate_do_piloto');
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '77' },
+      });
+    });
+
+    it('uses the codes again only after the new person stores their own', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+      setDefaultProps({ client_uuid: 'client-1', user_id: '77' });
+      setStatsigPersonCodes({ phone: EMAIL_CODE });
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '77', telefone_cifrado: EMAIL_CODE },
+      });
+    });
+
+    it('starts the session replay without the codes of another person still stored', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+      setDefaultProps({ client_uuid: 'client-1', user_id: '77' });
+
+      configureStatsig('client-key', 'production', { events: ALLOWLIST, sessionReplay: true });
+
+      expect(StatsigClient).toHaveBeenLastCalledWith(
+        'client-key',
+        { userID: 'client-1', customIDs: { client_uuid: 'client-1' }, custom: { user_id: '77' } },
+        { environment: { tier: 'production' } },
+      );
+    });
+
+    it('stores nothing while the person is not known', () => {
+      setDefaultProps({ client_uuid: 'client-1' });
+
+      setStatsigPersonCodes({ phone: PHONE_CODE });
+
+      expect(localStorage.getItem('_bl_statsig_person')).toBeNull();
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+      });
+    });
+
+    it('ignores stored codes that have no owner', () => {
+      localStorage.setItem('_bl_statsig_person', JSON.stringify({ phone: PHONE_CODE }));
+
+      StatsigProvider.customEvent('pagblu_installments_selection_open', {});
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+    });
+
     it('never throws with a broken storage or without the client', () => {
       localStorage.setItem('_bl_statsig_person', '{broken');
       expect(() => StatsigProvider.customEvent('pagblu_installments_selection_open', {})).not.toThrow();

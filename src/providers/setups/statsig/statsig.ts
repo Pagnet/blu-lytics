@@ -100,10 +100,14 @@ const toPersonCode = (value: unknown): string | null => (
   typeof value === 'string' && PERSON_CODE_FORMAT.test(value) ? value : null
 );
 
-const readPersonCustom = (): StatsigPersonCustomType => {
+// The codes belong to the person who was identified when they were stored: for anybody
+// else (another account in the same browser, or nobody), they are ignored.
+const readPersonCustom = (userId: string | null): StatsigPersonCustomType => {
   try {
     const stored = localStorage.getItem(PERSON_CODES_STORAGE_KEY);
     const codes = stored ? JSON.parse(stored) : {};
+    if (!userId || toId(codes?.userId) !== userId) return {};
+
     const phone = toPersonCode(codes?.phone);
     const email = toPersonCode(codes?.email);
     return {
@@ -118,7 +122,7 @@ const readPersonCustom = (): StatsigPersonCustomType => {
 
 const buildUser = (clientUuid: string, userId: string | null): StatsigUser => {
   const unitId = state.identity === 'user' ? userId : clientUuid;
-  const custom = { ...(userId ? { user_id: userId } : {}), ...readPersonCustom() };
+  const custom = { ...(userId ? { user_id: userId } : {}), ...readPersonCustom(userId) };
   return {
     ...(unitId ? { userID: unitId } : {}),
     customIDs: { client_uuid: clientUuid },
@@ -127,7 +131,7 @@ const buildUser = (clientUuid: string, userId: string | null): StatsigUser => {
 };
 
 const userKey = (clientUuid: string, userId: string | null): string => {
-  const person = readPersonCustom();
+  const person = readPersonCustom(userId);
   return [
     clientUuid,
     userId ?? '',
@@ -218,22 +222,26 @@ const dispatchReset = (): void => {
 
 /**
  * Stores the ciphered phone and email of the logged person and updates the Statsig
- * user, so a gate released to chosen people evaluates for them. Only values in the
- * ciphered format are kept: anything else (an open phone, an open email) is dropped.
- * Never throws.
+ * user, so a gate released to chosen people evaluates for them. Call it after the
+ * person is known (`user_id` in `setDefaultProperties`, or `sendUserIdentification`):
+ * the codes are stored with that person and are ignored for anybody else, so another
+ * account in the same browser never inherits them. Without a known person, nothing is
+ * stored. Only values in the ciphered format are kept: anything else (an open phone,
+ * an open email) is dropped. Never throws.
  */
 export const setStatsigPersonCodes = (codes: StatsigPersonCodesType): void => {
   try {
     const phone = toPersonCode(codes?.phone);
     const email = toPersonCode(codes?.email);
-    if (phone || email) {
-      localStorage.setItem(PERSON_CODES_STORAGE_KEY, JSON.stringify({ phone, email }));
+    const userId = readUserId();
+    if (userId && (phone || email)) {
+      localStorage.setItem(PERSON_CODES_STORAGE_KEY, JSON.stringify({ phone, email, userId }));
     } else {
       localStorage.removeItem(PERSON_CODES_STORAGE_KEY);
     }
 
     const clientUuid = readClientUuid();
-    if (clientUuid) ensureUser(clientUuid, readUserId());
+    if (clientUuid) ensureUser(clientUuid, userId);
   } catch (error) {
     logError('Failed to set person codes', error);
   }

@@ -68,7 +68,7 @@ custom.user_id        = user_id       custom.user_id        = user_id
 The person comes from `user_id` in `setDefaultProperties` (stored in `_bl_props`, survives a reload) or, right after login, from `sendUserIdentification`.
 
 #### Statsig person codes
-For gates released to chosen people (by phone or email), the server delivers the ciphered phone and email of the logged person, and `setStatsigPersonCodes` sends them to Statsig only, in `custom.telefone_cifrado` and `custom.email_cifrado`. They are not default properties: no other provider and no event metadata receives them. Only values in the ciphered format (64 hexadecimal characters) are kept, so an open phone or email is dropped. The codes survive a reload and are forgotten on reset.
+For gates released to chosen people (by phone or email), the server delivers the ciphered phone and email of the logged person, and `setStatsigPersonCodes` sends them to Statsig only, in `custom.telefone_cifrado` and `custom.email_cifrado`. They are not default properties: no other provider and no event metadata receives them. Only values in the ciphered format (64 hexadecimal characters) are kept, so an open phone or email is dropped. Call it after the person is known (`user_id` in `setDefaultProperties`, or `sendUserIdentification`): the codes are stored with that person, survive a reload, and are ignored for anybody else, so another account in the same browser never inherits them. Calling it with no codes forgets them.
 ```javascript
 setStatsigPersonCodes({ phone: user.phoneHash, email: user.emailHash });
 ```
