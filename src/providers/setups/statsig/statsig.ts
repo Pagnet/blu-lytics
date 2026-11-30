@@ -10,6 +10,16 @@ import { ProviderType } from '../../provider.types';
 // `customIDs.client_uuid` always carries the client, for gates with ID type `client_uuid`.
 export type StatsigIdentityType = 'client' | 'user';
 
+export type StatsigPersonCodesType = {
+  phone?: string | null;
+  email?: string | null;
+};
+
+type StatsigPersonCustomType = {
+  telefone_cifrado?: string;
+  email_cifrado?: string;
+};
+
 export type StatsigOptionsType = {
   events: string[];
   sendInStaging?: boolean;
@@ -28,6 +38,9 @@ type StatsigState = {
   auxiliaryUserId: string | null;
   ready: Promise<unknown> | null;
 };
+
+const PERSON_CODES_STORAGE_KEY = '_bl_statsig_person';
+const PERSON_CODE_FORMAT = /^[0-9a-f]{64}$/;
 
 const LOG_PREFIX = '[blu-lytics][Statsig]';
 
@@ -83,18 +96,53 @@ const readUserId = (properties?: PropertiesType): string | null => (
   ?? state.auxiliaryUserId
 );
 
+const toPersonCode = (value: unknown): string | null => (
+  typeof value === 'string' && PERSON_CODE_FORMAT.test(value) ? value : null
+);
+
+// The codes belong to the person who was identified when they were stored: for anybody
+// else (another account in the same browser, or nobody), they are ignored.
+const readPersonCustom = (userId: string | null): StatsigPersonCustomType => {
+  try {
+    const stored = localStorage.getItem(PERSON_CODES_STORAGE_KEY);
+    const codes = stored ? JSON.parse(stored) : {};
+    if (!userId || toId(codes?.userId) !== userId) return {};
+
+    const phone = toPersonCode(codes?.phone);
+    const email = toPersonCode(codes?.email);
+    return {
+      ...(phone ? { telefone_cifrado: phone } : {}),
+      ...(email ? { email_cifrado: email } : {}),
+    };
+  } catch (error) {
+    logError('Failed to parse stored person codes', error);
+    return {};
+  }
+};
+
 const buildUser = (clientUuid: string, userId: string | null): StatsigUser => {
   const unitId = state.identity === 'user' ? userId : clientUuid;
+  const custom = { ...(userId ? { user_id: userId } : {}), ...readPersonCustom(userId) };
   return {
     ...(unitId ? { userID: unitId } : {}),
     customIDs: { client_uuid: clientUuid },
-    ...(userId ? { custom: { user_id: userId } } : {}),
+    ...(Object.keys(custom).length > 0 ? { custom } : {}),
   };
+};
+
+const userKey = (clientUuid: string, userId: string | null): string => {
+  const person = readPersonCustom(userId);
+  return [
+    clientUuid,
+    userId ?? '',
+    person.telefone_cifrado ?? '',
+    person.email_cifrado ?? '',
+  ].join('|');
 };
 
 const ensureUser = (clientUuid: string, userId: string | null): boolean => {
   if (!state.client) return false;
-  const key = `${clientUuid}|${userId ?? ''}`;
+  const key = userKey(clientUuid, userId);
   if (state.currentUserKey === key) return true;
 
   state.currentUserKey = key;
@@ -158,9 +206,45 @@ const dispatchScreenEvent = (
   options?: DispatchOptionsType,
 ): void => dispatchAllowedEvent(screen, properties, options);
 
+const clearPersonCodes = (): void => {
+  try {
+    localStorage.removeItem(PERSON_CODES_STORAGE_KEY);
+  } catch (error) {
+    logError('Failed to clear person codes', error);
+  }
+};
+
 const dispatchReset = (): void => {
   state.currentUserKey = null;
   state.auxiliaryUserId = null;
+  clearPersonCodes();
+};
+
+/**
+ * Stores the ciphered phone and email of the logged person and updates the Statsig
+ * user, so a gate released to chosen people evaluates for them. Call it after the
+ * person is known (`user_id` in `setDefaultProperties`, or `sendUserIdentification`):
+ * the codes are stored with that person and are ignored for anybody else, so another
+ * account in the same browser never inherits them. Without a known person, nothing is
+ * stored. Only values in the ciphered format are kept: anything else (an open phone,
+ * an open email) is dropped. Never throws.
+ */
+export const setStatsigPersonCodes = (codes: StatsigPersonCodesType): void => {
+  try {
+    const phone = toPersonCode(codes?.phone);
+    const email = toPersonCode(codes?.email);
+    const userId = readUserId();
+    if (userId && (phone || email)) {
+      localStorage.setItem(PERSON_CODES_STORAGE_KEY, JSON.stringify({ phone, email, userId }));
+    } else {
+      localStorage.removeItem(PERSON_CODES_STORAGE_KEY);
+    }
+
+    const clientUuid = readClientUuid();
+    if (clientUuid) ensureUser(clientUuid, userId);
+  } catch (error) {
+    logError('Failed to set person codes', error);
+  }
 };
 
 const startSessionReplay = (client: StatsigClient): void => {
@@ -231,7 +315,7 @@ export const configureStatsig = (
       initialClientUuid ? buildUser(initialClientUuid, initialUserId) : {},
       { environment: { tier } },
     );
-    state.currentUserKey = initialClientUuid ? `${initialClientUuid}|${initialUserId ?? ''}` : null;
+    state.currentUserKey = initialClientUuid ? userKey(initialClientUuid, initialUserId) : null;
     if (options?.sessionReplay) startSessionReplay(client);
     state.ready = client.initializeAsync().catch((error) => {
       logError('Failed to initialize', error);
