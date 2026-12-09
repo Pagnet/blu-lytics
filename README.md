@@ -74,7 +74,7 @@ setStatsigPersonCodes({ phone: user.phoneHash, email: user.emailHash });
 ```
 
 #### Statsig person contacts
-For rules by the person's email (the Blu operators, by the `@useblu.com.br` domain) or phone, `setStatsigPersonContacts` sends the open email in the `email` field of the Statsig user and the open phone in `custom.telefone`, normalized as the server does (`BluStatsig::PersonIdentifier`: 55 + area code + number; email trimmed and in lower case). Same contract as the person codes: Statsig only, stored with the known person, ignored for anybody else, forgotten when called with nothing valid. While rules by the ciphered code exist, call both.
+For rules by the person's email (the Blu operators, by the `@useblu.com.br` domain) or phone, `setStatsigPersonContacts` sends the open email in the `email` field of the Statsig user and the open phone in `custom.telefone`, normalized as the server does (`BluStatsig::PersonIdentifier`: 55 + area code + number; email trimmed and in lower case). Statsig only: no other provider and no event metadata receives them. Unlike the codes, they are kept in memory only, never in the browser storage, so call it on every page load, after the person is known. They are used only for that person and forgotten when called with nothing valid. While rules by the ciphered code exist, call both.
 ```javascript
 setStatsigPersonContacts({ phone: user.phone, email: user.email });
 ```

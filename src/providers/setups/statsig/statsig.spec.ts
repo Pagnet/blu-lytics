@@ -678,7 +678,6 @@ describe('StatsigProvider', () => {
       setStatsigPersonContacts({ phone: 'anonymous', email: 'anonymous' });
       StatsigProvider.customEvent('pagblu_installments_selection_open', {});
 
-      expect(localStorage.getItem('_bl_statsig_contacts')).toBeNull();
       expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
         userID: 'client-1',
         customIDs: { client_uuid: 'client-1' },
@@ -708,28 +707,57 @@ describe('StatsigProvider', () => {
       });
     });
 
-    it('stores nothing while the person is not known', () => {
+    it('keeps nothing while the person is not known', () => {
       setDefaultProps({ client_uuid: 'client-1' });
-
       setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' });
+      setDefaultProps({ client_uuid: 'client-1', user_id: '42' });
 
-      expect(localStorage.getItem('_bl_statsig_contacts')).toBeNull();
+      StatsigProvider.customEvent('pagblu_installments_selection_open', {});
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
     });
 
-    it('forgets the contacts on reset and when called with nothing', () => {
+    it('never writes the open phone or email to the browser storage', () => {
+      setStatsigPersonContacts({ phone: '22999990000', email: 'pessoa@useblu.com.br' });
+
+      const dump = (storage: Storage): string => Array.from(
+        { length: storage.length },
+        (_, index) => storage.getItem(storage.key(index) ?? '') ?? '',
+      ).join('|');
+      const stored = dump(localStorage) + dump(sessionStorage);
+      expect(stored).not.toContain('pessoa@useblu.com.br');
+      expect(stored).not.toContain('22999990000');
+    });
+
+    it('forgets the contacts when called with nothing', () => {
       setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' });
       setStatsigPersonContacts({ email: null, phone: null });
-      expect(localStorage.getItem('_bl_statsig_contacts')).toBeNull();
 
-      setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' });
-      StatsigProvider.reset?.();
-      expect(localStorage.getItem('_bl_statsig_contacts')).toBeNull();
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
     });
 
-    it('never throws with a broken storage or without the client', () => {
-      localStorage.setItem('_bl_statsig_contacts', '{broken');
-      expect(() => StatsigProvider.customEvent('pagblu_installments_selection_open', {})).not.toThrow();
+    it('forgets the contacts on reset', () => {
+      setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' });
+      StatsigProvider.reset?.();
 
+      StatsigProvider.customEvent('pagblu_installments_selection_open', {});
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+    });
+
+    it('never throws without the client', () => {
       resetStatsigForTests();
       expect(() => setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' })).not.toThrow();
     });

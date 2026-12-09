@@ -26,6 +26,12 @@ type StatsigPersonCustomType = {
   telefone?: string;
 };
 
+type StatsigStoredContactsType = {
+  phone: string | null;
+  email: string | null;
+  userId: string;
+};
+
 type StatsigPersonType = {
   custom: StatsigPersonCustomType;
   email?: string;
@@ -47,11 +53,11 @@ type StatsigState = {
   identity: StatsigIdentityType;
   currentUserKey: string | null;
   auxiliaryUserId: string | null;
+  personContacts: StatsigStoredContactsType | null;
   ready: Promise<unknown> | null;
 };
 
 const PERSON_CODES_STORAGE_KEY = '_bl_statsig_person';
-const PERSON_CONTACTS_STORAGE_KEY = '_bl_statsig_contacts';
 const PERSON_CODE_FORMAT = /^[0-9a-f]{64}$/;
 const COUNTRY_CODE = '55';
 const LOCAL_PHONE_SIZES = [10, 11];
@@ -74,6 +80,7 @@ const state: StatsigState = {
   identity: 'client',
   currentUserKey: null,
   auxiliaryUserId: null,
+  personContacts: null,
   ready: null,
 };
 
@@ -132,26 +139,32 @@ export const normalizeStatsigEmail = (value: unknown): string | null => {
   return EMAIL_FORMAT.test(normalized) ? normalized : null;
 };
 
-// What is stored belongs to the person who was identified when it was stored: for anybody
-// else (another account in the same browser, or nobody), it is ignored.
-const readStored = (key: string, userId: string | null): Record<string, unknown> => {
+// The codes belong to the person who was identified when they were stored: for anybody
+// else (another account in the same browser, or nobody), they are ignored.
+const readStoredCodes = (userId: string | null): Record<string, unknown> => {
   try {
-    const stored = localStorage.getItem(key);
-    const values = stored ? JSON.parse(stored) : {};
-    return userId && toId(values?.userId) === userId ? values : {};
+    const stored = localStorage.getItem(PERSON_CODES_STORAGE_KEY);
+    const codes = stored ? JSON.parse(stored) : {};
+    return userId && toId(codes?.userId) === userId ? codes : {};
   } catch (error) {
-    logError('Failed to parse stored person identifiers', error);
+    logError('Failed to parse stored person codes', error);
     return {};
   }
 };
 
+// The open phone and email stay in memory only, never in the browser storage, and are
+// used only for the person they were given for.
+const readContacts = (userId: string | null): StatsigStoredContactsType | null => (
+  userId && state.personContacts?.userId === userId ? state.personContacts : null
+);
+
 const readPerson = (userId: string | null): StatsigPersonType => {
-  const codes = readStored(PERSON_CODES_STORAGE_KEY, userId);
-  const contacts = readStored(PERSON_CONTACTS_STORAGE_KEY, userId);
+  const codes = readStoredCodes(userId);
+  const contacts = readContacts(userId);
   const phoneCode = toPersonCode(codes.phone);
   const emailCode = toPersonCode(codes.email);
-  const phone = normalizeStatsigPhone(contacts.phone);
-  const email = normalizeStatsigEmail(contacts.email);
+  const phone = contacts?.phone;
+  const email = contacts?.email;
   return {
     custom: {
       ...(phoneCode ? { telefone_cifrado: phoneCode } : {}),
@@ -255,7 +268,6 @@ const dispatchScreenEvent = (
 const clearPersonCodes = (): void => {
   try {
     localStorage.removeItem(PERSON_CODES_STORAGE_KEY);
-    localStorage.removeItem(PERSON_CONTACTS_STORAGE_KEY);
   } catch (error) {
     logError('Failed to clear person codes', error);
   }
@@ -264,6 +276,7 @@ const clearPersonCodes = (): void => {
 const dispatchReset = (): void => {
   state.currentUserKey = null;
   state.auxiliaryUserId = null;
+  state.personContacts = null;
   clearPersonCodes();
 };
 
@@ -295,24 +308,21 @@ export const setStatsigPersonCodes = (codes: StatsigPersonCodesType): void => {
 };
 
 /**
- * Stores the open phone and email of the logged person and updates the Statsig user:
+ * Keeps the open phone and email of the logged person and updates the Statsig user:
  * the email goes in the `email` field of the user and the phone in `custom.telefone`,
  * both normalized as the server sends them, so a rule by email (the Blu operators, by
- * domain) or by phone evaluates the same on the portal and on the server. Same contract
- * as `setStatsigPersonCodes`: stored with the known person, ignored for anybody else,
- * forgotten when called with nothing valid. Statsig only: no other provider and no
- * event metadata receives them. Never throws.
+ * domain) or by phone evaluates the same on the portal and on the server. They are kept
+ * in memory only, never in the browser storage: call it on every page load, after the
+ * person is known (`user_id` in `setDefaultProperties`, or `sendUserIdentification`).
+ * They are used only for that person and forgotten when called with nothing valid.
+ * Statsig only: no other provider and no event metadata receives them. Never throws.
  */
 export const setStatsigPersonContacts = (contacts: StatsigPersonContactsType): void => {
   try {
     const phone = normalizeStatsigPhone(contacts?.phone);
     const email = normalizeStatsigEmail(contacts?.email);
     const userId = readUserId();
-    if (userId && (phone || email)) {
-      localStorage.setItem(PERSON_CONTACTS_STORAGE_KEY, JSON.stringify({ phone, email, userId }));
-    } else {
-      localStorage.removeItem(PERSON_CONTACTS_STORAGE_KEY);
-    }
+    state.personContacts = userId && (phone || email) ? { phone, email, userId } : null;
 
     const clientUuid = readClientUuid();
     if (clientUuid) ensureUser(clientUuid, userId);
@@ -417,6 +427,7 @@ export const resetStatsigForTests = (): void => {
   state.identity = 'client';
   state.currentUserKey = null;
   state.auxiliaryUserId = null;
+  state.personContacts = null;
   state.ready = null;
 };
 
