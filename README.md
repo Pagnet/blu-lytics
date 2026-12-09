@@ -73,6 +73,12 @@ For gates released to chosen people (by phone or email), the server delivers the
 setStatsigPersonCodes({ phone: user.phoneHash, email: user.emailHash });
 ```
 
+#### Statsig person contacts
+For rules by the person's email (the Blu operators, by the `@useblu.com.br` domain) or phone, `setStatsigPersonContacts` sends the open email in the `email` field of the Statsig user and the open phone in `custom.telefone`, normalized as the server does (`BluStatsig::PersonIdentifier`: 55 + area code + number; email trimmed and in lower case). Same contract as the person codes: Statsig only, stored with the known person, ignored for anybody else, forgotten when called with nothing valid. While rules by the ciphered code exist, call both.
+```javascript
+setStatsigPersonContacts({ phone: user.phone, email: user.email });
+```
+
 #### Statsig session replay
 Statsig only receives the events listed in `statsigOptions.events`. With `statsigOptions.sessionReplay: true`, the Statsig client also runs the triggered session replay (`@statsig/session-replay`): recordings start only through the triggers configured in the Statsig console (*Project Settings > Analytics & Session Replay*), and every text and input is masked on the client side.
 ```js

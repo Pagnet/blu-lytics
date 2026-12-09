@@ -15,9 +15,20 @@ export type StatsigPersonCodesType = {
   email?: string | null;
 };
 
+export type StatsigPersonContactsType = {
+  phone?: string | null;
+  email?: string | null;
+};
+
 type StatsigPersonCustomType = {
   telefone_cifrado?: string;
   email_cifrado?: string;
+  telefone?: string;
+};
+
+type StatsigPersonType = {
+  custom: StatsigPersonCustomType;
+  email?: string;
 };
 
 export type StatsigOptionsType = {
@@ -40,7 +51,11 @@ type StatsigState = {
 };
 
 const PERSON_CODES_STORAGE_KEY = '_bl_statsig_person';
+const PERSON_CONTACTS_STORAGE_KEY = '_bl_statsig_contacts';
 const PERSON_CODE_FORMAT = /^[0-9a-f]{64}$/;
+const COUNTRY_CODE = '55';
+const LOCAL_PHONE_SIZES = [10, 11];
+const EMAIL_FORMAT = /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/;
 
 const LOG_PREFIX = '[blu-lytics][Statsig]';
 
@@ -100,43 +115,74 @@ const toPersonCode = (value: unknown): string | null => (
   typeof value === 'string' && PERSON_CODE_FORMAT.test(value) ? value : null
 );
 
-// The codes belong to the person who was identified when they were stored: for anybody
-// else (another account in the same browser, or nobody), they are ignored.
-const readPersonCustom = (userId: string | null): StatsigPersonCustomType => {
-  try {
-    const stored = localStorage.getItem(PERSON_CODES_STORAGE_KEY);
-    const codes = stored ? JSON.parse(stored) : {};
-    if (!userId || toId(codes?.userId) !== userId) return {};
+// Same normalization the server applies (BluStatsig::PersonIdentifier, lib_blu_statsig):
+// 55 + area code + number, and the email trimmed and in lower case.
+export const normalizeStatsigPhone = (value: unknown): string | null => {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  let digits = String(value).replace(/\D/g, '');
+  const international = digits.startsWith(COUNTRY_CODE)
+    && LOCAL_PHONE_SIZES.includes(digits.length - COUNTRY_CODE.length);
+  if (international) digits = digits.slice(COUNTRY_CODE.length);
+  return LOCAL_PHONE_SIZES.includes(digits.length) ? `${COUNTRY_CODE}${digits}` : null;
+};
 
-    const phone = toPersonCode(codes?.phone);
-    const email = toPersonCode(codes?.email);
-    return {
-      ...(phone ? { telefone_cifrado: phone } : {}),
-      ...(email ? { email_cifrado: email } : {}),
-    };
+export const normalizeStatsigEmail = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim().toLowerCase();
+  return EMAIL_FORMAT.test(normalized) ? normalized : null;
+};
+
+// What is stored belongs to the person who was identified when it was stored: for anybody
+// else (another account in the same browser, or nobody), it is ignored.
+const readStored = (key: string, userId: string | null): Record<string, unknown> => {
+  try {
+    const stored = localStorage.getItem(key);
+    const values = stored ? JSON.parse(stored) : {};
+    return userId && toId(values?.userId) === userId ? values : {};
   } catch (error) {
-    logError('Failed to parse stored person codes', error);
+    logError('Failed to parse stored person identifiers', error);
     return {};
   }
 };
 
+const readPerson = (userId: string | null): StatsigPersonType => {
+  const codes = readStored(PERSON_CODES_STORAGE_KEY, userId);
+  const contacts = readStored(PERSON_CONTACTS_STORAGE_KEY, userId);
+  const phoneCode = toPersonCode(codes.phone);
+  const emailCode = toPersonCode(codes.email);
+  const phone = normalizeStatsigPhone(contacts.phone);
+  const email = normalizeStatsigEmail(contacts.email);
+  return {
+    custom: {
+      ...(phoneCode ? { telefone_cifrado: phoneCode } : {}),
+      ...(emailCode ? { email_cifrado: emailCode } : {}),
+      ...(phone ? { telefone: phone } : {}),
+    },
+    ...(email ? { email } : {}),
+  };
+};
+
 const buildUser = (clientUuid: string, userId: string | null): StatsigUser => {
   const unitId = state.identity === 'user' ? userId : clientUuid;
-  const custom = { ...(userId ? { user_id: userId } : {}), ...readPersonCustom(userId) };
+  const person = readPerson(userId);
+  const custom = { ...(userId ? { user_id: userId } : {}), ...person.custom };
   return {
     ...(unitId ? { userID: unitId } : {}),
+    ...(person.email ? { email: person.email } : {}),
     customIDs: { client_uuid: clientUuid },
     ...(Object.keys(custom).length > 0 ? { custom } : {}),
   };
 };
 
 const userKey = (clientUuid: string, userId: string | null): string => {
-  const person = readPersonCustom(userId);
+  const person = readPerson(userId);
   return [
     clientUuid,
     userId ?? '',
-    person.telefone_cifrado ?? '',
-    person.email_cifrado ?? '',
+    person.custom.telefone_cifrado ?? '',
+    person.custom.email_cifrado ?? '',
+    person.custom.telefone ?? '',
+    person.email ?? '',
   ].join('|');
 };
 
@@ -209,6 +255,7 @@ const dispatchScreenEvent = (
 const clearPersonCodes = (): void => {
   try {
     localStorage.removeItem(PERSON_CODES_STORAGE_KEY);
+    localStorage.removeItem(PERSON_CONTACTS_STORAGE_KEY);
   } catch (error) {
     logError('Failed to clear person codes', error);
   }
@@ -244,6 +291,33 @@ export const setStatsigPersonCodes = (codes: StatsigPersonCodesType): void => {
     if (clientUuid) ensureUser(clientUuid, userId);
   } catch (error) {
     logError('Failed to set person codes', error);
+  }
+};
+
+/**
+ * Stores the open phone and email of the logged person and updates the Statsig user:
+ * the email goes in the `email` field of the user and the phone in `custom.telefone`,
+ * both normalized as the server sends them, so a rule by email (the Blu operators, by
+ * domain) or by phone evaluates the same on the portal and on the server. Same contract
+ * as `setStatsigPersonCodes`: stored with the known person, ignored for anybody else,
+ * forgotten when called with nothing valid. Statsig only: no other provider and no
+ * event metadata receives them. Never throws.
+ */
+export const setStatsigPersonContacts = (contacts: StatsigPersonContactsType): void => {
+  try {
+    const phone = normalizeStatsigPhone(contacts?.phone);
+    const email = normalizeStatsigEmail(contacts?.email);
+    const userId = readUserId();
+    if (userId && (phone || email)) {
+      localStorage.setItem(PERSON_CONTACTS_STORAGE_KEY, JSON.stringify({ phone, email, userId }));
+    } else {
+      localStorage.removeItem(PERSON_CONTACTS_STORAGE_KEY);
+    }
+
+    const clientUuid = readClientUuid();
+    if (clientUuid) ensureUser(clientUuid, userId);
+  } catch (error) {
+    logError('Failed to set person contacts', error);
   }
 };
 

@@ -9,4 +9,5 @@ export {
 export {
   checkStatsigGate as checkGate,
   setStatsigPersonCodes,
+  setStatsigPersonContacts,
 } from './providers/setups/statsig/statsig';
