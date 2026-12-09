@@ -7,6 +7,9 @@ import StatsigProvider, {
   isStatsigEvent,
   resetStatsigForTests,
   setStatsigPersonCodes,
+  setStatsigPersonContacts,
+  normalizeStatsigPhone,
+  normalizeStatsigEmail,
 } from './statsig';
 
 const mockClient = {
@@ -615,6 +618,148 @@ describe('StatsigProvider', () => {
 
       resetStatsigForTests();
       expect(() => setStatsigPersonCodes({ phone: PHONE_CODE })).not.toThrow();
+    });
+  });
+
+  describe('person contacts', () => {
+    beforeEach(() => {
+      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      setDefaultProps({ client_uuid: 'client-1', user_id: '42' });
+    });
+
+    it('normalizes the phone as the server does', () => {
+      ['22999990000', '+55 22 99999-0000', '5522999990000', '(22) 99999-0000'].forEach((phone) => {
+        expect(normalizeStatsigPhone(phone)).toBe('5522999990000');
+      });
+      expect(normalizeStatsigPhone('2233334444')).toBe('552233334444');
+      expect(normalizeStatsigPhone('55999990000')).toBe('5555999990000');
+      expect(normalizeStatsigPhone('12345')).toBeNull();
+      expect(normalizeStatsigPhone('anonymous')).toBeNull();
+      expect(normalizeStatsigPhone(null)).toBeNull();
+    });
+
+    it('normalizes the email as the server does', () => {
+      expect(normalizeStatsigEmail(' Pessoa@UseBlu.com.br ')).toBe('pessoa@useblu.com.br');
+      expect(normalizeStatsigEmail('sem-arroba')).toBeNull();
+      expect(normalizeStatsigEmail('pessoa@.')).toBeNull();
+      expect(normalizeStatsigEmail('anonymous')).toBeNull();
+      expect(normalizeStatsigEmail(undefined)).toBeNull();
+    });
+
+    it('sends the email in the user and the phone in custom, normalized', () => {
+      setStatsigPersonContacts({ phone: '(22) 99999-0000', email: 'Pessoa@UseBlu.com.br' });
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        email: 'pessoa@useblu.com.br',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42', telefone: '5522999990000' },
+      });
+    });
+
+    it('sends the contacts next to the codes', () => {
+      setStatsigPersonCodes({ phone: PHONE_CODE, email: EMAIL_CODE });
+      setStatsigPersonContacts({ phone: '22999990000', email: 'pessoa@useblu.com.br' });
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        email: 'pessoa@useblu.com.br',
+        customIDs: { client_uuid: 'client-1' },
+        custom: {
+          user_id: '42',
+          telefone_cifrado: PHONE_CODE,
+          email_cifrado: EMAIL_CODE,
+          telefone: '5522999990000',
+        },
+      });
+    });
+
+    it('drops what is not a phone or an email', () => {
+      setStatsigPersonContacts({ phone: 'anonymous', email: 'anonymous' });
+      StatsigProvider.customEvent('pagblu_installments_selection_open', {});
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+    });
+
+    it('updates the user again when the contacts change, and only then', () => {
+      setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' });
+      setStatsigPersonContacts({ email: 'PESSOA@useblu.com.br' });
+      expect(mockClient.updateUserAsync).toHaveBeenCalledTimes(1);
+
+      setStatsigPersonContacts({ email: 'pessoa@useblu.com.br', phone: '22999990000' });
+      expect(mockClient.updateUserAsync).toHaveBeenCalledTimes(2);
+    });
+
+    it('evaluates a gate without the contacts of the previous person', async () => {
+      setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' });
+      setDefaultProps({ client_uuid: 'client-1', user_id: '77' });
+
+      await checkStatsigGate('gate_do_piloto');
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '77' },
+      });
+    });
+
+    it('keeps nothing while the person is not known', () => {
+      setDefaultProps({ client_uuid: 'client-1' });
+      setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' });
+      setDefaultProps({ client_uuid: 'client-1', user_id: '42' });
+
+      StatsigProvider.customEvent('pagblu_installments_selection_open', {});
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+    });
+
+    it('never writes the open phone or email to the browser storage', () => {
+      setStatsigPersonContacts({ phone: '22999990000', email: 'pessoa@useblu.com.br' });
+
+      const dump = (storage: Storage): string => Array.from(
+        { length: storage.length },
+        (_, index) => storage.getItem(storage.key(index) ?? '') ?? '',
+      ).join('|');
+      const stored = dump(localStorage) + dump(sessionStorage);
+      expect(stored).not.toContain('pessoa@useblu.com.br');
+      expect(stored).not.toContain('22999990000');
+    });
+
+    it('forgets the contacts when called with nothing', () => {
+      setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' });
+      setStatsigPersonContacts({ email: null, phone: null });
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+    });
+
+    it('forgets the contacts on reset', () => {
+      setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' });
+      StatsigProvider.reset?.();
+
+      StatsigProvider.customEvent('pagblu_installments_selection_open', {});
+
+      expect(mockClient.updateUserAsync).toHaveBeenLastCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
+        custom: { user_id: '42' },
+      });
+    });
+
+    it('never throws without the client', () => {
+      resetStatsigForTests();
+      expect(() => setStatsigPersonContacts({ email: 'pessoa@useblu.com.br' })).not.toThrow();
     });
   });
 
