@@ -764,6 +764,49 @@ describe('StatsigProvider', () => {
   });
 
   describe('checkStatsigGate', () => {
+    it('tells the listener the gate and the value it evaluated to', async () => {
+      const onGateEvaluation = jest.fn();
+      configureStatsig('client-key', 'production', { events: ALLOWLIST, onGateEvaluation });
+      setDefaultProps({ client_uuid: 'client-1' });
+
+      await expect(checkStatsigGate('frequent_payees_transfer')).resolves.toBe(true);
+      mockClient.checkGate.mockReturnValueOnce(false);
+      await expect(checkStatsigGate('other_gate')).resolves.toBe(false);
+
+      expect(onGateEvaluation.mock.calls).toEqual([
+        ['frequent_payees_transfer', true],
+        ['other_gate', false],
+      ]);
+    });
+
+    it('does not tell the listener when the gate was not evaluated', async () => {
+      const onGateEvaluation = jest.fn();
+      configureStatsig('client-key', 'production', { events: ALLOWLIST, onGateEvaluation });
+
+      await expect(checkStatsigGate('frequent_payees_transfer')).resolves.toBe(false);
+
+      expect(onGateEvaluation).not.toHaveBeenCalled();
+    });
+
+    it('keeps the evaluated value when the listener throws', async () => {
+      const onGateEvaluation = jest.fn(() => { throw new Error('listener failed'); });
+      configureStatsig('client-key', 'production', { events: ALLOWLIST, onGateEvaluation });
+      setDefaultProps({ client_uuid: 'client-1' });
+
+      await expect(checkStatsigGate('frequent_payees_transfer')).resolves.toBe(true);
+    });
+
+    it('forgets the listener when Statsig is configured again without one', async () => {
+      const onGateEvaluation = jest.fn();
+      configureStatsig('client-key', 'production', { events: ALLOWLIST, onGateEvaluation });
+      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      setDefaultProps({ client_uuid: 'client-1' });
+
+      await checkStatsigGate('frequent_payees_transfer');
+
+      expect(onGateEvaluation).not.toHaveBeenCalled();
+    });
+
     it('evaluates the gate for the client_uuid after the user values load', async () => {
       let finishUpdate: () => void = () => {};
       mockClient.updateUserAsync.mockImplementationOnce(

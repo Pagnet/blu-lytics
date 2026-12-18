@@ -10,6 +10,8 @@ import { ProviderType } from '../../provider.types';
 // `customIDs.client_uuid` always carries the client, for gates with ID type `client_uuid`.
 export type StatsigIdentityType = 'client' | 'user';
 
+export type StatsigGateEvaluationListenerType = (gate: string, value: boolean) => void;
+
 export type StatsigPersonCodesType = {
   phone?: string | null;
   email?: string | null;
@@ -43,6 +45,7 @@ export type StatsigOptionsType = {
   userIdProperty?: string;
   sessionReplay?: boolean;
   identity?: StatsigIdentityType;
+  onGateEvaluation?: StatsigGateEvaluationListenerType;
 };
 
 type StatsigState = {
@@ -51,6 +54,7 @@ type StatsigState = {
   sendInStaging: boolean;
   userIdProperty: string;
   identity: StatsigIdentityType;
+  onGateEvaluation: StatsigGateEvaluationListenerType | null;
   currentUserKey: string | null;
   auxiliaryUserId: string | null;
   personContacts: StatsigStoredContactsType | null;
@@ -78,6 +82,7 @@ const state: StatsigState = {
   sendInStaging: false,
   userIdProperty: 'client_uuid',
   identity: 'client',
+  onGateEvaluation: null,
   currentUserKey: null,
   auxiliaryUserId: null,
   personContacts: null,
@@ -343,6 +348,14 @@ const startSessionReplay = (client: StatsigClient): void => {
   }
 };
 
+const notifyGateEvaluation = (gate: string, value: boolean): void => {
+  try {
+    state.onGateEvaluation?.(gate, value);
+  } catch (error) {
+    logError(`Failed to notify the evaluation of gate ${gate}`, error);
+  }
+};
+
 /**
  * Evaluates a gate on the client for the current client_uuid, after the SDK
  * finishes loading the values for that user. Fail-closed: without the client,
@@ -355,7 +368,9 @@ export const checkStatsigGate = async (gate: string): Promise<boolean> => {
     if (!clientUuid || !ensureUser(clientUuid, readUserId())) return false;
 
     await state.ready;
-    return state.client?.checkGate(gate) === true;
+    const value = state.client?.checkGate(gate) === true;
+    notifyGateEvaluation(gate, value);
+    return value;
   } catch (error) {
     logError(`Failed to check gate ${gate}`, error);
     return false;
@@ -388,6 +403,9 @@ export const configureStatsig = (
   state.sendInStaging = options?.sendInStaging === true;
   state.userIdProperty = options?.userIdProperty || 'client_uuid';
   state.identity = options?.identity === 'user' ? 'user' : 'client';
+  state.onGateEvaluation = typeof options?.onGateEvaluation === 'function'
+    ? options.onGateEvaluation
+    : null;
 
   if (!apiKey) return;
 
@@ -425,6 +443,7 @@ export const resetStatsigForTests = (): void => {
   state.sendInStaging = false;
   state.userIdProperty = 'client_uuid';
   state.identity = 'client';
+  state.onGateEvaluation = null;
   state.currentUserKey = null;
   state.auxiliaryUserId = null;
   state.personContacts = null;
