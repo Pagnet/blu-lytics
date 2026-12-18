@@ -94,6 +94,18 @@ Evaluates a Statsig gate on the client for the current `client_uuid` (from `_bl_
 const enabled = await checkGate('frequent_payees_transfer');
 ```
 
+#### Statsig gate evaluation listener
+`statsigOptions.onGateEvaluation` is called with the gate name and the evaluated value every time `checkGate` evaluates a gate. It is not called when the gate was not evaluated (Statsig not initialized, no `client_uuid`, or an error). Use it to tell another tool which gates the session saw, such as Datadog RUM (`datadogRum.addFeatureFlagEvaluation`). An error thrown by the listener is logged and never changes the value `checkGate` resolves to.
+```js
+initializeProviders([{ providerName: 'Statsig', apiKey: 'client-key' }], {
+  environment: 'production',
+  statsigOptions: {
+    events: [],
+    onGateEvaluation: (gate, value) => datadogRum.addFeatureFlagEvaluation(gate, value),
+  },
+});
+```
+
 ### Method: `sendScreenEvent`
 This method sends a message that will be propagated and recorded in all tools that have been previously initialized through the initializeProviders method. To use it, only a string needs to be provided as a parameter.
 ```js
