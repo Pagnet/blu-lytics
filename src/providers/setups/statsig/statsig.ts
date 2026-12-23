@@ -1,9 +1,6 @@
 import { StatsigClient, StatsigUser } from '@statsig/js-client';
 import { runStatsigTriggeredSessionReplay } from '@statsig/session-replay';
-import {
-  DispatchOptionsType,
-  PropertiesType,
-} from '../../../dispatchers/dispatchers.types';
+import { PropertiesType } from '../../../dispatchers/dispatchers.types';
 import { ProviderType } from '../../provider.types';
 
 // Who goes in the Statsig `userID`: 'client' (default) = client_uuid; 'user' = the person.
@@ -40,7 +37,8 @@ type StatsigPersonType = {
 };
 
 export type StatsigOptionsType = {
-  events: string[];
+  /** @deprecated Ignored: every event is sent to Statsig. */
+  events?: string[];
   sendInStaging?: boolean;
   userIdProperty?: string;
   sessionReplay?: boolean;
@@ -50,7 +48,6 @@ export type StatsigOptionsType = {
 
 type StatsigState = {
   client: StatsigClient | null;
-  allowedEvents: Set<string>;
   sendInStaging: boolean;
   userIdProperty: string;
   identity: StatsigIdentityType;
@@ -78,7 +75,6 @@ const SESSION_REPLAY_RRWEB_CONFIG = {
 
 const state: StatsigState = {
   client: null,
-  allowedEvents: new Set(),
   sendInStaging: false,
   userIdProperty: 'client_uuid',
   identity: 'client',
@@ -180,22 +176,22 @@ const readPerson = (userId: string | null): StatsigPersonType => {
   };
 };
 
-const buildUser = (clientUuid: string, userId: string | null): StatsigUser => {
+const buildUser = (clientUuid: string | null, userId: string | null): StatsigUser => {
   const unitId = state.identity === 'user' ? userId : clientUuid;
   const person = readPerson(userId);
   const custom = { ...(userId ? { user_id: userId } : {}), ...person.custom };
   return {
     ...(unitId ? { userID: unitId } : {}),
     ...(person.email ? { email: person.email } : {}),
-    customIDs: { client_uuid: clientUuid },
+    ...(clientUuid ? { customIDs: { client_uuid: clientUuid } } : {}),
     ...(Object.keys(custom).length > 0 ? { custom } : {}),
   };
 };
 
-const userKey = (clientUuid: string, userId: string | null): string => {
+const userKey = (clientUuid: string | null, userId: string | null): string => {
   const person = readPerson(userId);
   return [
-    clientUuid,
+    clientUuid ?? '',
     userId ?? '',
     person.custom.telefone_cifrado ?? '',
     person.custom.email_cifrado ?? '',
@@ -204,7 +200,7 @@ const userKey = (clientUuid: string, userId: string | null): string => {
   ].join('|');
 };
 
-const ensureUser = (clientUuid: string, userId: string | null): boolean => {
+const ensureUser = (clientUuid: string | null, userId: string | null): boolean => {
   if (!state.client) return false;
   const key = userKey(clientUuid, userId);
   if (state.currentUserKey === key) return true;
@@ -225,22 +221,13 @@ const toMetadata = (properties?: PropertiesType): Record<string, string> => {
   return metadata;
 };
 
-const isAllowed = (event: string, options?: DispatchOptionsType): boolean => (
-  options?.statsig === true || state.allowedEvents.has(event)
-);
-
-const dispatchAllowedEvent = (
-  event: string,
-  properties?: PropertiesType,
-  options?: DispatchOptionsType,
-): void => {
+// Without client_uuid (signup and login, before the client is known) the event goes
+// with the person, when known, or anonymous, under the stable ID the SDK creates.
+const dispatchEvent = (event: string, properties?: PropertiesType): void => {
   try {
-    if (!state.client || !isAllowed(event, options)) return;
+    if (!ensureUser(readClientUuid(properties), readUserId(properties))) return;
 
-    const clientUuid = readClientUuid(properties);
-    if (!clientUuid || !ensureUser(clientUuid, readUserId(properties))) return;
-
-    state.client.logEvent(event, undefined, toMetadata(properties));
+    state.client?.logEvent(event, undefined, toMetadata(properties));
   } catch (error) {
     logError(`Failed to log event ${event}`, error);
   }
@@ -257,18 +244,6 @@ const dispatchUserIdentification = (id: string): void => {
     logError('Failed to identify user', error);
   }
 };
-
-const dispatchCustomEvent = (
-  event: string,
-  properties: PropertiesType,
-  options?: DispatchOptionsType,
-): void => dispatchAllowedEvent(event, properties, options);
-
-const dispatchScreenEvent = (
-  screen: string,
-  properties?: PropertiesType,
-  options?: DispatchOptionsType,
-): void => dispatchAllowedEvent(screen, properties, options);
 
 const clearPersonCodes = (): void => {
   try {
@@ -385,8 +360,8 @@ const flush = (): void => {
 
 /**
  * Configures the Statsig client. Fail-closed: without an api key or while the
- * client is not created, nothing is sent. An event is sent only when it is in
- * `options.events` or when the caller passes `{ statsig: true }`.
+ * client is not created, nothing is sent. Every event is sent, like in the other
+ * providers.
  * With `sessionReplay`, recordings start only through the triggers
  * configured in the Statsig console, with all text masked, and the user is
  * identified at startup from `_bl_props` so the targeting gate can evaluate it.
@@ -399,7 +374,6 @@ export const configureStatsig = (
   state.client = null;
   state.currentUserKey = null;
   state.ready = null;
-  state.allowedEvents = new Set(options?.events || []);
   state.sendInStaging = options?.sendInStaging === true;
   state.userIdProperty = options?.userIdProperty || 'client_uuid';
   state.identity = options?.identity === 'user' ? 'user' : 'client';
@@ -417,7 +391,7 @@ export const configureStatsig = (
       initialClientUuid ? buildUser(initialClientUuid, initialUserId) : {},
       { environment: { tier } },
     );
-    state.currentUserKey = initialClientUuid ? userKey(initialClientUuid, initialUserId) : null;
+    state.currentUserKey = userKey(initialClientUuid, initialUserId);
     if (options?.sessionReplay) startSessionReplay(client);
     state.ready = client.initializeAsync().catch((error) => {
       logError('Failed to initialize', error);
@@ -435,11 +409,8 @@ export const configureStatsig = (
 
 export const isStatsigEnabledInStaging = (): boolean => state.sendInStaging && state.client !== null;
 
-export const isStatsigEvent = (event: string): boolean => state.allowedEvents.has(event);
-
 export const resetStatsigForTests = (): void => {
   state.client = null;
-  state.allowedEvents = new Set();
   state.sendInStaging = false;
   state.userIdProperty = 'client_uuid';
   state.identity = 'client';
@@ -453,8 +424,8 @@ export const resetStatsigForTests = (): void => {
 const StatsigProvider: ProviderType = {
   name: 'Statsig',
   userIdentification: dispatchUserIdentification,
-  customEvent: dispatchCustomEvent,
-  screenEvent: dispatchScreenEvent,
+  customEvent: dispatchEvent,
+  screenEvent: dispatchEvent,
   reset: dispatchReset,
 };
 

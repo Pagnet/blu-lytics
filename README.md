@@ -57,6 +57,9 @@ initializeProviders([
 ], {environment: 'development'});
 ```
 
+#### Statsig events
+Statsig receives every event sent with `sendCustomEvent` and `sendScreenEvent`, like the other providers. The `statsigOptions.events` list and the `{ statsig: true }` third argument no longer select events: both are deprecated and ignored, and new calls must not use them. An event sent before `client_uuid` is known (signup, login) goes with the person, when known, or anonymous, under the stable ID the SDK creates for the browser.
+
 #### Statsig identity
 `statsigOptions.identity` decides who goes in the Statsig `userID`. `customIDs.client_uuid` always carries the client (from `_bl_props`), for gates with ID type `client_uuid`:
 ```
@@ -80,11 +83,11 @@ setStatsigPersonContacts({ phone: user.phone, email: user.email });
 ```
 
 #### Statsig session replay
-Statsig only receives the events listed in `statsigOptions.events`. With `statsigOptions.sessionReplay: true`, the Statsig client also runs the triggered session replay (`@statsig/session-replay`): recordings start only through the triggers configured in the Statsig console (*Project Settings > Analytics & Session Replay*), and every text and input is masked on the client side.
+With `statsigOptions.sessionReplay: true`, the Statsig client also runs the triggered session replay (`@statsig/session-replay`): recordings start only through the triggers configured in the Statsig console (*Project Settings > Analytics & Session Replay*), and every text and input is masked on the client side.
 ```js
 initializeProviders([{ providerName: 'Statsig', apiKey: 'client-key' }], {
   environment: 'production',
-  statsigOptions: { events: ['transfer_accountlist_view'], sessionReplay: true },
+  statsigOptions: { sessionReplay: true },
 });
 ```
 
@@ -100,7 +103,6 @@ const enabled = await checkGate('frequent_payees_transfer');
 initializeProviders([{ providerName: 'Statsig', apiKey: 'client-key' }], {
   environment: 'production',
   statsigOptions: {
-    events: [],
     onGateEvaluation: (gate, value) => datadogRum.addFeatureFlagEvaluation(gate, value),
   },
 });

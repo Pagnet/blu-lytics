@@ -71,11 +71,10 @@ const mixPanelInitializer = (
 
 /**
  * Initializes Statsig in a web environment. Sends events in production and,
- * only when `statsigOptions.sendInStaging` is true, in staging. Without an
- * allowlist of events nothing is sent.
+ * only when `statsigOptions.sendInStaging` is true, in staging.
  * @param {EnvironmentType} environment - The environment (e.g., 'production', 'development').
  * @param {string} apiKey - The Statsig client SDK key.
- * @param {StatsigOptionsType} options - Allowlist of events and staging flag.
+ * @param {StatsigOptionsType} options - Staging flag, identity and session replay.
  * @returns {void}
  */
 

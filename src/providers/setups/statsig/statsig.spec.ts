@@ -4,7 +4,6 @@ import StatsigProvider, {
   checkStatsigGate,
   configureStatsig,
   isStatsigEnabledInStaging,
-  isStatsigEvent,
   resetStatsigForTests,
   setStatsigPersonCodes,
   setStatsigPersonContacts,
@@ -28,11 +27,6 @@ jest.mock('@statsig/session-replay', () => ({
   runStatsigTriggeredSessionReplay: jest.fn(),
 }));
 
-const ALLOWLIST = [
-  'pagblu_installments_offer_view',
-  'pagblu_installments_selection_open',
-];
-
 const setDefaultProps = (props: Record<string, unknown>) => localStorage.setItem('_bl_props', JSON.stringify(props));
 
 const PHONE_CODE = 'a'.repeat(64);
@@ -48,7 +42,7 @@ describe('StatsigProvider', () => {
 
   describe('configureStatsig (fail-closed)', () => {
     it('creates the client with the environment tier and initializes asynchronously', () => {
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
 
       expect(StatsigClient).toHaveBeenCalledWith(
         'client-key',
@@ -56,30 +50,21 @@ describe('StatsigProvider', () => {
         { environment: { tier: 'production' } },
       );
       expect(mockClient.initializeAsync).toHaveBeenCalledTimes(1);
-      expect(isStatsigEvent('pagblu_installments_offer_view')).toBe(true);
-      expect(isStatsigEvent('charge_success')).toBe(false);
     });
 
     it('does not create the client without an api key', () => {
-      configureStatsig('', 'production', { events: ALLOWLIST });
+      configureStatsig('', 'production');
 
       expect(StatsigClient).not.toHaveBeenCalled();
     });
 
-    it('creates the client without an allowlist but sends only opted-in events', () => {
-      configureStatsig('client-key', 'production', { events: [] });
-
-      expect(StatsigClient).toHaveBeenCalledTimes(1);
+    it('sends every event, even with the deprecated allowlist', () => {
+      configureStatsig('client-key', 'production', { events: ['pagblu_installments_offer_view'] });
 
       StatsigProvider.customEvent('transfer_accountlist_action', { client_uuid: 'client-1' });
-      expect(mockClient.logEvent).not.toHaveBeenCalled();
+      StatsigProvider.screenEvent('transfer_accountlist_view', { client_uuid: 'client-1' });
 
-      StatsigProvider.customEvent(
-        'transfer_accountlist_action',
-        { client_uuid: 'client-1' },
-        { statsig: true },
-      );
-      expect(mockClient.logEvent).toHaveBeenCalledTimes(1);
+      expect(mockClient.logEvent).toHaveBeenCalledTimes(2);
     });
 
     it('never propagates an error thrown while creating the client', () => {
@@ -87,7 +72,7 @@ describe('StatsigProvider', () => {
         throw new Error('boom');
       });
 
-      expect(() => configureStatsig('client-key', 'production', { events: ALLOWLIST })).not.toThrow();
+      expect(() => configureStatsig('client-key', 'production')).not.toThrow();
       expect(console.error).toHaveBeenCalled();
 
       setDefaultProps({ client_uuid: 'client-1' });
@@ -96,29 +81,28 @@ describe('StatsigProvider', () => {
     });
 
     it('only reports staging as enabled when sendInStaging is true and the client exists', () => {
-      configureStatsig('client-key', 'staging', { events: ALLOWLIST });
+      configureStatsig('client-key', 'staging');
       expect(isStatsigEnabledInStaging()).toBe(false);
 
       configureStatsig('client-key', 'staging', {
-        events: ALLOWLIST,
         sendInStaging: true,
       });
       expect(isStatsigEnabledInStaging()).toBe(true);
 
-      configureStatsig('', 'staging', { events: ALLOWLIST, sendInStaging: true });
+      configureStatsig('', 'staging', { sendInStaging: true });
       expect(isStatsigEnabledInStaging()).toBe(false);
     });
   });
 
   describe('session replay', () => {
     it('does not start session replay by default', () => {
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
 
       expect(runStatsigTriggeredSessionReplay).not.toHaveBeenCalled();
     });
 
     it('starts the triggered session replay with all text and inputs masked', () => {
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, sessionReplay: true });
+      configureStatsig('client-key', 'production', { sessionReplay: true });
 
       expect(runStatsigTriggeredSessionReplay).toHaveBeenCalledWith(mockClient, {
         autoStartRecording: true,
@@ -130,7 +114,7 @@ describe('StatsigProvider', () => {
     it('identifies the user from _bl_props at startup when session replay is on', () => {
       setDefaultProps({ client_uuid: 'client-1' });
 
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, sessionReplay: true });
+      configureStatsig('client-key', 'production', { sessionReplay: true });
 
       expect(StatsigClient).toHaveBeenCalledWith(
         'client-key',
@@ -145,7 +129,7 @@ describe('StatsigProvider', () => {
     it('keeps the anonymous startup user when session replay is off', () => {
       setDefaultProps({ client_uuid: 'client-1' });
 
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
 
       expect(StatsigClient).toHaveBeenCalledWith(
         'client-key',
@@ -160,7 +144,7 @@ describe('StatsigProvider', () => {
       });
       setDefaultProps({ client_uuid: 'client-1' });
 
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, sessionReplay: true });
+      configureStatsig('client-key', 'production', { sessionReplay: true });
       StatsigProvider.customEvent('pagblu_installments_offer_view', {});
 
       expect(console.error).toHaveBeenCalled();
@@ -171,10 +155,10 @@ describe('StatsigProvider', () => {
 
   describe('events', () => {
     beforeEach(() => {
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
     });
 
-    it('logs an allowed custom event identified by client_uuid, without PII', () => {
+    it('logs a custom event identified by client_uuid, without PII', () => {
       StatsigProvider.userIdentification('42', {
         $name: 'Fulano',
         $email: 'fulano@example.com',
@@ -206,7 +190,7 @@ describe('StatsigProvider', () => {
       );
     });
 
-    it('logs an allowed screen event with the same allowlist', () => {
+    it('logs a screen event', () => {
       StatsigProvider.screenEvent('pagblu_installments_offer_view', {
         client_uuid: 'client-1',
         eligible: true,
@@ -220,54 +204,39 @@ describe('StatsigProvider', () => {
       );
     });
 
-    it('logs events outside the allowlist when the caller opts in with statsig: true', () => {
-      StatsigProvider.customEvent(
-        'transfer_accountlist_action',
-        { client_uuid: 'client-1', action: 'select_contact' },
-        { statsig: true },
-      );
-      StatsigProvider.screenEvent(
-        'transfer_accountlist_view',
-        { client_uuid: 'client-1' },
-        { statsig: true },
-      );
+    it('sends the event anonymous while neither the client nor the person is known', () => {
+      StatsigProvider.screenEvent('login_view');
 
-      expect(mockClient.logEvent).toHaveBeenCalledWith(
-        'transfer_accountlist_action',
-        undefined,
-        { client_uuid: 'client-1', action: 'select_contact' },
-      );
-      expect(mockClient.logEvent).toHaveBeenCalledWith(
-        'transfer_accountlist_view',
-        undefined,
-        { client_uuid: 'client-1' },
-      );
-    });
-
-    it('ignores events outside the allowlist when statsig is false or absent', () => {
-      StatsigProvider.customEvent('charge_success', { client_uuid: 'client-1' }, { statsig: false });
-
-      expect(mockClient.logEvent).not.toHaveBeenCalled();
-    });
-
-    it('ignores events outside the allowlist', () => {
-      StatsigProvider.customEvent('charge_success', {
-        client_uuid: 'client-1',
-        charger_cpf_cnpj: '00000000000',
-      });
-      StatsigProvider.screenEvent('pagblu_list_view', { client_uuid: 'client-1' });
-
-      expect(mockClient.logEvent).not.toHaveBeenCalled();
+      expect(mockClient.logEvent).toHaveBeenCalledWith('login_view', undefined, {});
       expect(mockClient.updateUserAsync).not.toHaveBeenCalled();
     });
 
-    it('does not send anything without client_uuid', () => {
-      StatsigProvider.customEvent('pagblu_installments_selection_open', {
-        payment_type: 'credit',
+    it('sends the event with the person while the client is not known', () => {
+      StatsigProvider.userIdentification('42', {});
+      StatsigProvider.customEvent('register_done', {});
+
+      expect(mockClient.updateUserAsync).toHaveBeenCalledTimes(1);
+      expect(mockClient.updateUserAsync).toHaveBeenCalledWith({ custom: { user_id: '42' } });
+      expect(mockClient.logEvent).toHaveBeenCalledWith('register_done', undefined, {});
+    });
+
+    it('identifies the client on the first event after an anonymous one', () => {
+      StatsigProvider.screenEvent('login_view');
+      StatsigProvider.screenEvent('home_view', { client_uuid: 'client-1' });
+
+      expect(mockClient.updateUserAsync).toHaveBeenCalledTimes(1);
+      expect(mockClient.updateUserAsync).toHaveBeenCalledWith({
+        userID: 'client-1',
+        customIDs: { client_uuid: 'client-1' },
       });
+      expect(mockClient.logEvent).toHaveBeenCalledTimes(2);
+    });
+
+    it('sends nothing before Statsig is configured', () => {
+      resetStatsigForTests();
+      StatsigProvider.screenEvent('home_view', { client_uuid: 'client-1' });
 
       expect(mockClient.logEvent).not.toHaveBeenCalled();
-      expect(mockClient.updateUserAsync).not.toHaveBeenCalled();
     });
 
     it('falls back to the client_uuid stored in _bl_props', () => {
@@ -344,7 +313,7 @@ describe('StatsigProvider', () => {
 
   describe('identity', () => {
     it('keeps the client as userID and sends the stored person in custom.user_id by default', () => {
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
       setDefaultProps({ client_uuid: 'client-1', user_id: 42 });
 
       StatsigProvider.customEvent('pagblu_installments_selection_open', {});
@@ -358,7 +327,7 @@ describe('StatsigProvider', () => {
 
     describe('with the user identity', () => {
       beforeEach(() => {
-        configureStatsig('client-key', 'production', { events: ALLOWLIST, identity: 'user' });
+        configureStatsig('client-key', 'production', { identity: 'user' });
         jest.clearAllMocks();
       });
 
@@ -415,7 +384,7 @@ describe('StatsigProvider', () => {
       setDefaultProps({ client_uuid: 'client-1', user_id: '42' });
 
       configureStatsig('client-key', 'production', {
-        events: ALLOWLIST, sessionReplay: true, identity: 'user',
+        sessionReplay: true, identity: 'user',
       });
 
       expect(StatsigClient).toHaveBeenCalledWith(
@@ -428,7 +397,7 @@ describe('StatsigProvider', () => {
 
   describe('person codes', () => {
     beforeEach(() => {
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
       setDefaultProps({ client_uuid: 'client-1', user_id: '42' });
     });
 
@@ -519,7 +488,7 @@ describe('StatsigProvider', () => {
     it('starts the session replay with the stored codes after a reload', () => {
       setStatsigPersonCodes({ phone: PHONE_CODE });
 
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, sessionReplay: true });
+      configureStatsig('client-key', 'production', { sessionReplay: true });
 
       expect(StatsigClient).toHaveBeenLastCalledWith(
         'client-key',
@@ -574,7 +543,7 @@ describe('StatsigProvider', () => {
       setStatsigPersonCodes({ phone: PHONE_CODE });
       setDefaultProps({ client_uuid: 'client-1', user_id: '77' });
 
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, sessionReplay: true });
+      configureStatsig('client-key', 'production', { sessionReplay: true });
 
       expect(StatsigClient).toHaveBeenLastCalledWith(
         'client-key',
@@ -623,7 +592,7 @@ describe('StatsigProvider', () => {
 
   describe('person contacts', () => {
     beforeEach(() => {
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
       setDefaultProps({ client_uuid: 'client-1', user_id: '42' });
     });
 
@@ -766,7 +735,7 @@ describe('StatsigProvider', () => {
   describe('checkStatsigGate', () => {
     it('tells the listener the gate and the value it evaluated to', async () => {
       const onGateEvaluation = jest.fn();
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, onGateEvaluation });
+      configureStatsig('client-key', 'production', { onGateEvaluation });
       setDefaultProps({ client_uuid: 'client-1' });
 
       await expect(checkStatsigGate('frequent_payees_transfer')).resolves.toBe(true);
@@ -781,7 +750,7 @@ describe('StatsigProvider', () => {
 
     it('does not tell the listener when the gate was not evaluated', async () => {
       const onGateEvaluation = jest.fn();
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, onGateEvaluation });
+      configureStatsig('client-key', 'production', { onGateEvaluation });
 
       await expect(checkStatsigGate('frequent_payees_transfer')).resolves.toBe(false);
 
@@ -790,7 +759,7 @@ describe('StatsigProvider', () => {
 
     it('keeps the evaluated value when the listener throws', async () => {
       const onGateEvaluation = jest.fn(() => { throw new Error('listener failed'); });
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, onGateEvaluation });
+      configureStatsig('client-key', 'production', { onGateEvaluation });
       setDefaultProps({ client_uuid: 'client-1' });
 
       await expect(checkStatsigGate('frequent_payees_transfer')).resolves.toBe(true);
@@ -798,8 +767,8 @@ describe('StatsigProvider', () => {
 
     it('forgets the listener when Statsig is configured again without one', async () => {
       const onGateEvaluation = jest.fn();
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, onGateEvaluation });
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production', { onGateEvaluation });
+      configureStatsig('client-key', 'production');
       setDefaultProps({ client_uuid: 'client-1' });
 
       await checkStatsigGate('frequent_payees_transfer');
@@ -812,7 +781,7 @@ describe('StatsigProvider', () => {
       mockClient.updateUserAsync.mockImplementationOnce(
         () => new Promise<void>((resolve) => { finishUpdate = resolve; }),
       );
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
       setDefaultProps({ client_uuid: 'client-1' });
 
       const result = checkStatsigGate('frequent_payees_transfer');
@@ -831,7 +800,7 @@ describe('StatsigProvider', () => {
         () => new Promise<void>((resolve) => { finishInit = resolve; }),
       );
       setDefaultProps({ client_uuid: 'client-1' });
-      configureStatsig('client-key', 'production', { events: ALLOWLIST, sessionReplay: true });
+      configureStatsig('client-key', 'production', { sessionReplay: true });
 
       const result = checkStatsigGate('frequent_payees_transfer');
       await Promise.resolve();
@@ -844,7 +813,7 @@ describe('StatsigProvider', () => {
 
     it('resolves to false when the gate does not pass', async () => {
       mockClient.checkGate.mockReturnValueOnce(false);
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
       setDefaultProps({ client_uuid: 'client-1' });
 
       await expect(checkStatsigGate('frequent_payees_transfer')).resolves.toBe(false);
@@ -858,7 +827,7 @@ describe('StatsigProvider', () => {
     });
 
     it('resolves to false without client_uuid', async () => {
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
 
       await expect(checkStatsigGate('frequent_payees_transfer')).resolves.toBe(false);
       expect(mockClient.checkGate).not.toHaveBeenCalled();
@@ -868,7 +837,7 @@ describe('StatsigProvider', () => {
       mockClient.checkGate.mockImplementationOnce(() => {
         throw new Error('boom');
       });
-      configureStatsig('client-key', 'production', { events: ALLOWLIST });
+      configureStatsig('client-key', 'production');
       setDefaultProps({ client_uuid: 'client-1' });
 
       await expect(checkStatsigGate('frequent_payees_transfer')).resolves.toBe(false);

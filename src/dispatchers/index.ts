@@ -33,16 +33,12 @@ export const dispatchEventToAllProviders = (eventData: EventData): void => {
         screenEvent: () =>
           provider.screenEvent &&
           eventData.screen &&
-          (eventData.options
-            ? provider.screenEvent(eventData.screen, eventData.properties, eventData.options)
-            : provider.screenEvent(eventData.screen, eventData.properties)),
+          provider.screenEvent(eventData.screen, eventData.properties),
         customEvent: () =>
           provider.customEvent &&
           eventData.event &&
           eventData.properties &&
-          (eventData.options
-            ? provider.customEvent(eventData.event, eventData.properties, eventData.options)
-            : provider.customEvent(eventData.event, eventData.properties)),
+          provider.customEvent(eventData.event, eventData.properties),
         userIdentification: () =>
           provider.userIdentification &&
           eventData.id &&
@@ -74,18 +70,10 @@ const dispatchEventToStatsigInStaging = (eventData: EventData): void => {
 
   try {
     if (eventData.screen) {
-      if (eventData.options) {
-        provider.screenEvent(eventData.screen, eventData.properties, eventData.options);
-      } else {
-        provider.screenEvent(eventData.screen, eventData.properties);
-      }
+      provider.screenEvent(eventData.screen, eventData.properties);
     }
     if (eventData.event && eventData.properties) {
-      if (eventData.options) {
-        provider.customEvent(eventData.event, eventData.properties, eventData.options);
-      } else {
-        provider.customEvent(eventData.event, eventData.properties);
-      }
+      provider.customEvent(eventData.event, eventData.properties);
     }
     if (eventData.id && eventData.userProperties) {
       provider.userIdentification(eventData.id, eventData.userProperties);
@@ -114,14 +102,14 @@ const setDefaultProperties = (properties: PropertiesType): void => {
 };
 
 /**
- * `options.statsig: true` also sends the event to Statsig, besides the events
- * allowed by the `statsigOptions.events` list. The default sends only to the
- * other providers, as before.
+ * Sends the screen event to every initialized provider. The third argument
+ * (`{ statsig: true }`) is accepted only so the existing calls keep compiling:
+ * it is ignored, since Statsig now receives every event.
  */
 const sendScreenEvent = (
   screen: string,
   properties?: PropertiesType,
-  options?: DispatchOptionsType,
+  _options?: DispatchOptionsType,
 ): void => {
   const rawStoredProperties = localStorage.getItem('_bl_props');
 
@@ -145,24 +133,23 @@ const sendScreenEvent = (
     dispatchEventToStatsigInStaging({
       screen,
       ...(hasProperties ? { properties: mergedProperties } : {}),
-      ...(options ? { options } : {}),
     });
   } else {
     dispatchEventToAllProviders({
       screen,
       ...(hasProperties ? { properties: mergedProperties } : {}),
-      ...(options ? { options } : {}),
     });
   }
 };
 
 /**
- * `options.statsig: true` also sends the event to Statsig (see sendScreenEvent).
+ * Sends the custom event to every initialized provider. The third argument is
+ * ignored (see sendScreenEvent).
  */
 const sendCustomEvent = (
   event: string,
   properties: PropertiesType,
-  options?: DispatchOptionsType,
+  _options?: DispatchOptionsType,
 ): void => {
   const rawStoredProperties = localStorage.getItem('_bl_props');
 
@@ -188,13 +175,11 @@ const sendCustomEvent = (
     dispatchEventToStatsigInStaging({
       event,
       properties: mergedProperties,
-      ...(options ? { options } : {}),
     });
   } else {
     dispatchEventToAllProviders({
       event,
       properties: mergedProperties,
-      ...(options ? { options } : {}),
     });
   }
 };
