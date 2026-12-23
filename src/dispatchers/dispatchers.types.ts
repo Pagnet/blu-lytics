@@ -6,6 +6,7 @@ export type UserPropertiesType = {
   [key: string]: string | boolean | number | any[] | undefined;
 };
 export type DispatchOptionsType = {
+  /** @deprecated Ignored: every event is sent to Statsig. */
   statsig?: boolean;
 };
 export type EventData = {
@@ -14,5 +15,4 @@ export type EventData = {
   event?: string;
   id?: string;
   userProperties?: UserPropertiesType;
-  options?: DispatchOptionsType;
 };

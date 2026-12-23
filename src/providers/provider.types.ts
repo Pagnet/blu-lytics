@@ -1,7 +1,4 @@
-import {
-  DispatchOptionsType,
-  PropertiesType,
-} from '../dispatchers/dispatchers.types';
+import { PropertiesType } from '../dispatchers/dispatchers.types';
 
 export type ProviderType = {
   name: 'Clarity' | 'Sentry' | 'MixPanel' | 'Statsig';
@@ -9,12 +6,10 @@ export type ProviderType = {
   customEvent: (
     event: string,
     properties: PropertiesType,
-    options?: DispatchOptionsType,
   ) => void;
   screenEvent: (
     screen: string,
     properties?: PropertiesType,
-    options?: DispatchOptionsType,
   ) => void;
   reset?: () => void;
 };

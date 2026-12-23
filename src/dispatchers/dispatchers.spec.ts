@@ -122,19 +122,17 @@ describe('Event dispatching functions', () => {
       );
     });
 
-    it('should pass the statsig option through to the providers', () => {
+    it('should ignore the deprecated statsig option', () => {
       sendScreenEvent('transfer_accountlist_view', { origin: 'list' }, { statsig: true });
       sendCustomEvent('transfer_accountlist_action', { action: 'select_contact' }, { statsig: true });
 
       expect(providersList[0].screenEvent).toHaveBeenCalledWith(
         'transfer_accountlist_view',
         expect.objectContaining({ origin: 'list' }),
-        { statsig: true },
       );
       expect(providersList[0].customEvent).toHaveBeenCalledWith(
         'transfer_accountlist_action',
         expect.objectContaining({ action: 'select_contact' }),
-        { statsig: true },
       );
     });
 
